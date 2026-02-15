@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { listAgentIds } from "../../agents/agent-scope.js";
 import type { AgentInternalEvent } from "../../agents/internal-events.js";
+import type { GatewayRequestHandlerOptions, GatewayRequestHandlers } from "./types.js";
+import { listAgentIds } from "../../agents/agent-scope.js";
 import {
   normalizeSpawnedRunMetadata,
   resolveIngressWorkspaceOverrideForSpawnedRun,
@@ -16,7 +17,10 @@ import {
   type SessionEntry,
   updateSessionStore,
 } from "../../config/sessions.js";
-import { registerAgentRunContext } from "../../infra/agent-events.js";
+import {
+  registerAgentRunContext,
+  extractSkillInvocationRouting,
+} from "../../infra/agent-events.js";
 import {
   resolveAgentDeliveryPlan,
   resolveAgentOutboundTarget,
@@ -63,7 +67,6 @@ import {
 } from "./agent-wait-dedupe.js";
 import { normalizeRpcAttachmentsToChatAttachments } from "./attachment-normalize.js";
 import { sessionsHandlers } from "./sessions.js";
-import type { GatewayRequestHandlerOptions, GatewayRequestHandlers } from "./types.js";
 
 const RESET_COMMAND_RE = /^\/(new|reset)(?:\s+([\s\S]*))?$/i;
 
@@ -535,7 +538,18 @@ export const agentHandlers: GatewayRequestHandlers = {
           bestEffortDeliver = true;
         }
       }
-      registerAgentRunContext(idem, { sessionKey: canonicalSessionKey });
+      // RFC-A2A-RESPONSE-ROUTING: Extract response routing from skill_invocation
+      const routing = extractSkillInvocationRouting(request.message);
+      if (routing) {
+        registerAgentRunContext(idem, {
+          sessionKey: canonicalSessionKey,
+          returnTo: routing.returnTo,
+          correlationId: routing.correlationId,
+          timeout: routing.timeout,
+        });
+      } else {
+        registerAgentRunContext(idem, { sessionKey: canonicalSessionKey });
+      }
     }
 
     const runId = idem;

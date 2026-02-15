@@ -131,6 +131,7 @@ export interface DebateCallResult {
   rounds: DebateRound[];
   dissent?: string;
   assumptions: string[];
+  correlationId?: string; // For response routing (RFC-A2A-RESPONSE-ROUTING)
 }
 
 /**
@@ -152,12 +153,19 @@ async function invokeAgentSkill(params: {
   validateInputSize(params.input, MAX_A2A_INPUT_SIZE);
 
   // Construct the message to send - includes skill invocation context
+  // RFC-A2A-RESPONSE-ROUTING: Add correlationId, returnTo, timeout
+  const correlationId = idempotencyKey;
+  const timeoutMs = params.timeoutMs;
+
   const messageContext = {
     kind: "skill_invocation",
     skill: params.skill,
     input: params.input,
     mode: params.mode ?? "execute",
     requesterSession: params.requesterSessionKey,
+    correlationId, // RFC: Matches request to response
+    returnTo: params.requesterSessionKey, // RFC: Where to deliver response
+    timeout: timeoutMs, // RFC: Per-call timeout
   };
 
   const agentContext = buildAgentToAgentMessageContext({
@@ -210,7 +218,9 @@ async function invokeAgentSkill(params: {
   });
 
   const messages = Array.isArray(history?.messages) ? history.messages : [];
-  const lastAssistant = messages.filter((m: any) => m?.role === "assistant").pop() as any;
+  const lastAssistant = messages
+    .filter((m: unknown) => (m as { role?: string })?.role === "assistant")
+    .pop();
 
   // Use canonical helper to extract text from content blocks
   const raw = extractAssistantText(lastAssistant) ?? "";
@@ -265,7 +275,7 @@ async function invokeAgentSkill(params: {
  * Supports both agent IDs (e.g., "rca-agent") and full session keys.
  * Validates both formats strictly.
  */
-async function resolveAgentSession(agentRef: string, requesterAgentId: string): Promise<string> {
+async function resolveAgentSession(agentRef: string, _requesterAgentId: string): Promise<string> {
   // If it looks like a session key, validate and use it directly
   if (isAgentSessionKeyRef(agentRef)) {
     return validateAgentSessionKey(agentRef);
@@ -304,6 +314,9 @@ export function createDebateCallTool(opts?: {
       const minConfidence = readNumberParam(params, "minConfidence") ?? 0.85;
       const timeoutSeconds = readNumberParam(params, "timeoutSeconds") ?? 60;
       const timeoutMs = timeoutSeconds * 1000;
+
+      // RFC-A2A-RESPONSE-ROUTING: Generate correlation ID for this debate
+      const correlationId = randomUUID();
 
       // Fix 3: Input size validation
       try {
@@ -504,7 +517,7 @@ export function createDebateCallTool(opts?: {
 
               const batchResults = await Promise.all(
                 batch.map(async (critic, batchIdx) => {
-                  const globalIdx = i + batchIdx;
+                  const _globalIdx = i + batchIdx;
                   try {
                     const result = await invokeAgentSkill({
                       sessionKey: batchSessions[batchIdx],
@@ -522,11 +535,13 @@ export function createDebateCallTool(opts?: {
                     return {
                       agent: critic.agent,
                       output: result.output,
-                      flaws: Array.isArray((result.output as any)?.flaws)
-                        ? (result.output as any).flaws
+                      flaws: Array.isArray((result.output as { flaws?: unknown[] })?.flaws)
+                        ? (result.output as { flaws?: unknown[] }).flaws
                         : [],
-                      alternatives: Array.isArray((result.output as any)?.alternatives)
-                        ? (result.output as any).alternatives
+                      alternatives: Array.isArray(
+                        (result.output as { alternatives?: unknown[] })?.alternatives,
+                      )
+                        ? (result.output as { alternatives?: unknown[] }).alternatives
                         : [],
                       confidence: result.confidence,
                     };
@@ -650,10 +665,11 @@ export function createDebateCallTool(opts?: {
           confidenceHistory: [...confidenceHistory, finalConfidence],
           rounds,
           dissent:
-            typeof (resolution.output as any)?.dissent === "string"
-              ? (resolution.output as any).dissent
+            typeof (resolution.output as { dissent?: unknown })?.dissent === "string"
+              ? (resolution.output as { dissent?: string }).dissent
               : undefined,
           assumptions: Array.from(new Set([...currentAssumptions, ...resolution.assumptions])),
+          correlationId, // RFC: For response routing
         } as DebateCallResult);
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : String(err);
@@ -665,6 +681,7 @@ export function createDebateCallTool(opts?: {
           rounds,
           error: errorMsg,
           assumptions: [],
+          correlationId, // RFC: For response routing
         } as DebateCallResult);
       }
     },

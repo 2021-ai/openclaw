@@ -87,6 +87,10 @@ export const ACP_SPAWN_ACCEPTED_NOTE =
 export const ACP_SPAWN_SESSION_ACCEPTED_NOTE =
   "thread-bound ACP session stays active after this task; continue in-thread for follow-ups.";
 
+function isNonThreadedAcpCompletionDeliveryEnabled(cfg: OpenClawConfig): boolean {
+  return cfg.acp?.dispatch?.nonThreadedCompletionToParent !== false;
+}
+
 export function resolveAcpSpawnRuntimePolicyError(params: {
   cfg: OpenClawConfig;
   requesterSessionKey?: string;
@@ -525,10 +529,12 @@ export async function spawnAcpDirect(
     ? `channel:${boundThreadId}`
     : requesterOrigin?.to?.trim() || (deliveryThreadId ? `channel:${deliveryThreadId}` : undefined);
   const hasDeliveryTarget = Boolean(requesterOrigin?.channel && inferredDeliveryTo);
-  // Fresh one-shot ACP runs should bootstrap the worker first, then let higher layers
-  // decide how to relay status. Inline delivery is reserved for thread-bound sessions.
+  // Non-threaded ACP runs still need an explicit return route so the final completion
+  // can deliver back to the originating chat. Parent stream relay remains separate.
   const useInlineDelivery =
-    hasDeliveryTarget && spawnMode === "session" && !streamToParentRequested;
+    hasDeliveryTarget &&
+    !streamToParentRequested &&
+    (spawnMode !== "run" || isNonThreadedAcpCompletionDeliveryEnabled(cfg));
   const childIdem = crypto.randomUUID();
   let childRunId: string = childIdem;
   const streamLogPath =

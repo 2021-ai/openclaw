@@ -9,6 +9,7 @@ import {
 import { dispatchTelegramMessage } from "./bot-message-dispatch.js";
 import type { TelegramBotOptions } from "./bot.js";
 import type { TelegramContext, TelegramStreamMode } from "./bot/types.js";
+import type { EmitInboundUserMessage } from '../gateway/server-chat.js';
 
 /** Dependencies injected once when creating the message processor. */
 type TelegramMessageProcessorDeps = Omit<
@@ -21,13 +22,7 @@ type TelegramMessageProcessorDeps = Omit<
   streamMode: TelegramStreamMode;
   textLimit: number;
   opts: Pick<TelegramBotOptions, "token">;
-  onInboundMessage?: (params: {
-    sessionKey: string;
-    text: string;
-    channel: string;
-    senderName?: string;
-  }) => void;
-
+  onInboundMessage?: EmitInboundUserMessage;
 };
 
 export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDeps) => {
@@ -89,13 +84,13 @@ export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDep
       return;
     }
     if (onInboundMessage && context.ctxPayload.Body) {
-    onInboundMessage({
-    sessionKey: context.ctxPayload.SessionKey ?? "",
-    text: context.ctxPayload.Body,
-    channel: "telegram",
-    senderName: context.ctxPayload.From,
-  });
-}
+      onInboundMessage({
+        sessionKey: context.ctxPayload.SessionKey ?? "",
+        text: context.ctxPayload.Body,
+        channel: "telegram",
+        senderName: context.ctxPayload.From,
+      });
+    }
     await dispatchTelegramMessage({
       context,
       bot,

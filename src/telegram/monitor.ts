@@ -16,6 +16,7 @@ import { isRecoverableTelegramNetworkError } from "./network-errors.js";
 import { makeProxyFetch } from "./proxy.js";
 import { readTelegramUpdateOffset, writeTelegramUpdateOffset } from "./update-offset-store.js";
 import { startTelegramWebhook } from "./webhook.js";
+import type { EmitInboundUserMessage } from '../gateway/server-chat.js';
 
 export type MonitorTelegramOpts = {
   token?: string;
@@ -30,12 +31,7 @@ export type MonitorTelegramOpts = {
   webhookHost?: string;
   proxyFetch?: typeof fetch;
   webhookUrl?: string;
-  onInboundMessage?: (params: {       
-    sessionKey: string;
-    text: string;
-    channel: string;
-    senderName?: string;
-  }) => void;
+  onInboundMessage?: EmitInboundUserMessage;
 };
 
 export function createTelegramRunnerOptions(cfg: OpenClawConfig): RunOptions<unknown> {

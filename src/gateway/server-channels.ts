@@ -9,6 +9,7 @@ import type { createSubsystemLogger } from "../logging/subsystem.js";
 import type { PluginRuntime } from "../plugins/runtime/types.js";
 import { DEFAULT_ACCOUNT_ID } from "../routing/session-key.js";
 import type { RuntimeEnv } from "../runtime.js";
+import type { EmitInboundUserMessage } from './server-chat.js';
 
 const CHANNEL_RESTART_POLICY: BackoffPolicy = {
   initialMs: 5_000,
@@ -90,12 +91,7 @@ type ChannelManagerOptions = {
    * @see {@link ChannelGatewayContext.channelRuntime}
    */
   channelRuntime?: PluginRuntime["channel"];
-  onInboundMessage?: (params: {
-  sessionKey: string;
-  text: string;
-  channel: string;
-  senderName?: string;
-}) => void;
+  onInboundMessage?: EmitInboundUserMessage;
 };
 
 type StartChannelOptions = {

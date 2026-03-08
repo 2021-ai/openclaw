@@ -36,6 +36,7 @@ import { buildTelegramGroupPeerId, resolveTelegramStreamMode } from "./bot/helpe
 import { resolveTelegramFetch } from "./fetch.js";
 import { createTelegramSendChatActionHandler } from "./sendchataction-401-backoff.js";
 import { getTelegramSequentialKey } from "./sequential-key.js";
+import type { EmitInboundUserMessage } from '../gateway/server-chat.js';
 
 export type TelegramBotOptions = {
   token: string;
@@ -56,12 +57,7 @@ export type TelegramBotOptions = {
     mediaGroupFlushMs?: number;
     textFragmentGapMs?: number;
   };
-  onInboundMessage?: (params: {
-    sessionKey: string;
-    text: string;
-    channel: string;
-    senderName?: string;
-  }) => void;
+  onInboundMessage?: EmitInboundUserMessage;
 };
 
 export { getTelegramSequentialKey };

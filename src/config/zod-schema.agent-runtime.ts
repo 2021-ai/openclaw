@@ -720,15 +720,7 @@ const AgentRuntimeSchema = z
   ])
   .optional();
 
-export const AgentModelSchema = z.union([
-  z.string(),
-  z
-    .object({
-      primary: z.string().optional(),
-      fallbacks: z.array(z.string()).optional(),
-    })
-    .strict(),
-]);
+export { AgentModelSchema };
 
 export const AgentEntrySchema = z
   .object({

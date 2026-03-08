@@ -1,5 +1,4 @@
 import fs from "node:fs/promises";
-import type { IMessagePayload, MonitorIMessageOpts } from "./types.js";
 import { checkAgentAllowedForChat } from "../../agents/agent-access-control.js";
 import { resolveHumanDelayConfig } from "../../agents/identity.js";
 import { resolveTextChunkLimit } from "../../auto-reply/chunk.js";
@@ -55,7 +54,9 @@ import {
   normalizeIMessageHandle,
 } from "../targets.js";
 import { deliverReplies } from "./deliver.js";
+import { createSentMessageCache } from "./echo-cache.js";
 import { normalizeAllowList, resolveRuntime } from "./runtime.js";
+import type { IMessagePayload, MonitorIMessageOpts } from "./types.js";
 
 /**
  * Try to detect remote host from an SSH wrapper script like:
@@ -112,51 +113,6 @@ function describeReplyContext(message: IMessagePayload): IMessageReplyContext | 
   return { body, id, sender };
 }
 
-/**
- * Cache for recently sent messages, used for echo detection.
- * Keys are scoped by conversation (accountId:target) so the same text in different chats is not conflated.
- * Entries expire after 5 seconds; we do not forget on match so multiple echo deliveries are all filtered.
- */
-class SentMessageCache {
-  private cache = new Map<string, number>();
-  private readonly ttlMs = 5000; // 5 seconds
-
-  remember(scope: string, text: string): void {
-    if (!text?.trim()) {
-      return;
-    }
-    const key = `${scope}:${text.trim()}`;
-    this.cache.set(key, Date.now());
-    this.cleanup();
-  }
-
-  has(scope: string, text: string): boolean {
-    if (!text?.trim()) {
-      return false;
-    }
-    const key = `${scope}:${text.trim()}`;
-    const timestamp = this.cache.get(key);
-    if (!timestamp) {
-      return false;
-    }
-    const age = Date.now() - timestamp;
-    if (age > this.ttlMs) {
-      this.cache.delete(key);
-      return false;
-    }
-    return true;
-  }
-
-  private cleanup(): void {
-    const now = Date.now();
-    for (const [text, timestamp] of this.cache.entries()) {
-      if (now - timestamp > this.ttlMs) {
-        this.cache.delete(text);
-      }
-    }
-  }
-}
-
 export async function monitorIMessageProvider(opts: MonitorIMessageOpts = {}): Promise<void> {
   const runtime = resolveRuntime(opts);
   const cfg = opts.config ?? loadConfig();
@@ -172,7 +128,7 @@ export async function monitorIMessageProvider(opts: MonitorIMessageOpts = {}): P
       DEFAULT_GROUP_HISTORY_LIMIT,
   );
   const groupHistories = new Map<string, HistoryEntry[]>();
-  const sentMessageCache = new SentMessageCache();
+  const sentMessageCache = createSentMessageCache();
   const textLimit = resolveTextChunkLimit(cfg, "imessage", accountInfo.accountId);
   const allowFrom = normalizeAllowList(opts.allowFrom ?? imessageCfg.allowFrom);
   const groupAllowFrom = normalizeAllowList(
@@ -350,6 +306,7 @@ export async function monitorIMessageProvider(opts: MonitorIMessageOpts = {}): P
           const { code, created } = await upsertChannelPairingRequest({
             channel: "imessage",
             id: senderId,
+            accountId: accountInfo.accountId,
             meta: {
               sender: senderId,
               chatId: chatId ? String(chatId) : undefined,
@@ -401,15 +358,10 @@ export async function monitorIMessageProvider(opts: MonitorIMessageOpts = {}): P
     });
     if (!accessCheck.allowed) {
       logInboundDrop({
+        log: logVerbose,
         channel: "imessage",
-        accountId: accountInfo.accountId,
-        peerId: isGroup ? String(chatId ?? "unknown") : normalizeIMessageHandle(sender),
         reason: accessCheck.reason ?? "access_denied",
-        meta: {
-          agentId: route.agentId,
-          chatType,
-          description: accessCheck.description,
-        },
+        target: isGroup ? String(chatId ?? "unknown") : normalizeIMessageHandle(sender),
       });
       return;
     }
@@ -419,7 +371,7 @@ export async function monitorIMessageProvider(opts: MonitorIMessageOpts = {}): P
     // Echo detection: check if the received message matches a recently sent message (within 5 seconds).
     // Scope by conversation so same text in different chats is not conflated.
     const echoScope = `${accountInfo.accountId}:${isGroup ? formatIMessageChatTarget(chatId) : `imessage:${sender}`}`;
-    if (messageText && sentMessageCache.has(echoScope, messageText)) {
+    if (messageText && sentMessageCache.has(echoScope, { text: messageText })) {
       logVerbose(
         `imessage: skipping echo message (matches recently sent text within 5s): "${truncateUtf16Safe(messageText, 50)}"`,
       );

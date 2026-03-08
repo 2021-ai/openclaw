@@ -1,4 +1,3 @@
-import type { Bot } from "grammy";
 import { checkAgentAllowedForChat } from "../agents/agent-access-control.js";
 import { resolveAckReaction } from "../agents/identity.js";
 import {
@@ -13,7 +12,6 @@ import { formatInboundEnvelope, resolveEnvelopeFormatOptions } from "../auto-rep
 import {
   buildPendingHistoryContextFromMap,
   recordPendingHistoryEntryIfEnabled,
-  type HistoryEntry,
 } from "../auto-reply/reply/history.js";
 import { finalizeInboundContext } from "../auto-reply/reply/inbound-context.js";
 import { buildMentionRegexes, matchesMentionWithExplicit } from "../auto-reply/reply/mentions.js";
@@ -27,7 +25,6 @@ import { recordInboundSession } from "../channels/session.js";
 import type { OpenClawConfig } from "../config/config.js";
 import { loadConfig } from "../config/config.js";
 import { readSessionUpdatedAt, resolveStorePath } from "../config/sessions.js";
-import type { DmPolicy, TelegramGroupConfig, TelegramTopicConfig } from "../config/types.js";
 import { logVerbose, shouldLogVerbose } from "../globals.js";
 import { recordChannelActivity } from "../infra/channel-activity.js";
 import { buildPairingReply } from "../pairing/pairing-messages.js";
@@ -41,6 +38,13 @@ import {
   normalizeDmAllowFromWithStore,
   resolveSenderAllowMatch,
 } from "./bot-access.js";
+import type {
+  BuildTelegramMessageContextParams,
+  TelegramMediaRef,
+  ResolveTelegramGroupConfig,
+  ResolveGroupActivation,
+  ResolveGroupRequireMention,
+} from "./bot-message-context.types.js";
 import {
   buildGroupLabel,
   buildSenderLabel,
@@ -56,56 +60,14 @@ import {
   hasBotMention,
   resolveTelegramThreadSpec,
 } from "./bot/helpers.js";
-import type { StickerMetadata, TelegramContext } from "./bot/types.js";
 
-export type TelegramMediaRef = {
-  path: string;
-  contentType?: string;
-  stickerMetadata?: StickerMetadata;
-};
-
-type TelegramMessageContextOptions = {
-  forceWasMentioned?: boolean;
-  messageIdOverride?: string;
-};
-
-type TelegramLogger = {
-  info: (obj: Record<string, unknown>, msg: string) => void;
-};
-
-type ResolveTelegramGroupConfig = (
-  chatId: string | number,
-  messageThreadId?: number,
-) => { groupConfig?: TelegramGroupConfig; topicConfig?: TelegramTopicConfig };
-
-type ResolveGroupActivation = (params: {
-  chatId: string | number;
-  agentId?: string;
-  messageThreadId?: number;
-  sessionKey?: string;
-}) => boolean | undefined;
-
-type ResolveGroupRequireMention = (chatId: string | number) => boolean;
-
-export type BuildTelegramMessageContextParams = {
-  primaryCtx: TelegramContext;
-  allMedia: TelegramMediaRef[];
-  storeAllowFrom: string[];
-  options?: TelegramMessageContextOptions;
-  bot: Bot;
-  cfg: OpenClawConfig;
-  account: { accountId: string };
-  historyLimit: number;
-  groupHistories: Map<string, HistoryEntry[]>;
-  dmPolicy: DmPolicy;
-  allowFrom?: Array<string | number>;
-  groupAllowFrom?: Array<string | number>;
-  ackReactionScope: "off" | "group-mentions" | "group-all" | "direct" | "all";
-  logger: TelegramLogger;
-  resolveGroupActivation: ResolveGroupActivation;
-  resolveGroupRequireMention: ResolveGroupRequireMention;
-  resolveTelegramGroupConfig: ResolveTelegramGroupConfig;
-};
+export type {
+  BuildTelegramMessageContextParams,
+  TelegramMediaRef,
+  ResolveTelegramGroupConfig,
+  ResolveGroupActivation,
+  ResolveGroupRequireMention,
+} from "./bot-message-context.types.js";
 
 async function resolveStickerVisionSupport(params: {
   cfg: OpenClawConfig;
@@ -210,19 +172,15 @@ export const buildTelegramMessageContext = async ({
     agentId: route.agentId,
     chatType: isGroup ? "group" : "direct",
     cfg,
-    groupConfig,
+    // TelegramGroupConfig is not compatible with GroupChatConfig; pass undefined
+    // Agent restrictions are checked via agent config, not group config
   });
   if (!accessCheck.allowed) {
     logInboundDrop({
+      log: logVerbose,
       channel: "telegram",
-      accountId: account.accountId,
-      peerId,
       reason: accessCheck.reason ?? "access_denied",
-      meta: {
-        agentId: route.agentId,
-        chatType: isGroup ? "group" : "direct",
-        description: accessCheck.description,
-      },
+      target: peerId,
     });
     return null;
   }
@@ -235,10 +193,15 @@ export const buildTelegramMessageContext = async ({
     agentId: route.agentId,
   });
   const baseRequireMention = resolveGroupRequireMention(chatId);
+  // Type narrowing: requireMention only exists on TelegramGroupConfig, not TelegramDirectConfig
+  const groupConfigRequireMention =
+    isGroup && groupConfig && "requireMention" in groupConfig
+      ? groupConfig.requireMention
+      : undefined;
   const requireMention = firstDefined(
     activationOverride,
     topicConfig?.requireMention,
-    groupConfig?.requireMention,
+    groupConfigRequireMention,
     baseRequireMention,
   );
 
@@ -296,6 +259,7 @@ export const buildTelegramMessageContext = async ({
             const { code, created } = await upsertChannelPairingRequest({
               channel: "telegram",
               id: telegramUserId,
+              accountId: account.accountId,
               meta: {
                 username: from?.username,
                 firstName: from?.first_name,

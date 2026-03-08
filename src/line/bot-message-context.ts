@@ -1,11 +1,11 @@
 import type { MessageEvent, StickerEventMessage, EventSource, PostbackEvent } from "@line/bot-sdk";
-import type { OpenClawConfig } from "../config/config.js";
-import type { ResolvedLineAccount } from "./types.js";
 import { checkAgentAllowedForChat } from "../agents/agent-access-control.js";
 import { formatInboundEnvelope, resolveEnvelopeFormatOptions } from "../auto-reply/envelope.js";
+import type { HistoryEntry } from "../auto-reply/reply/history.js";
 import { finalizeInboundContext } from "../auto-reply/reply/inbound-context.js";
 import { formatLocationText, toLocationContext } from "../channels/location.js";
 import { logInboundDrop } from "../channels/logging.js";
+import type { OpenClawConfig } from "../config/config.js";
 import {
   readSessionUpdatedAt,
   recordSessionMetaFromInbound,
@@ -15,6 +15,7 @@ import {
 import { logVerbose, shouldLogVerbose } from "../globals.js";
 import { recordChannelActivity } from "../infra/channel-activity.js";
 import { resolveAgentRoute } from "../routing/resolve-route.js";
+import type { ResolvedLineAccount } from "./types.js";
 
 interface MediaRef {
   path: string;
@@ -26,6 +27,9 @@ interface BuildLineMessageContextParams {
   allMedia: MediaRef[];
   cfg: OpenClawConfig;
   account: ResolvedLineAccount;
+  commandAuthorized: boolean;
+  groupHistories?: Map<string, HistoryEntry[]>;
+  historyLimit?: number;
 }
 
 function getSourceInfo(source: EventSource): {
@@ -48,6 +52,8 @@ function getSourceInfo(source: EventSource): {
 
   return { userId, groupId, roomId, isGroup };
 }
+
+export { getSourceInfo as getLineSourceInfo };
 
 function buildPeerId(source: EventSource): string {
   if (source.type === "group" && source.groupId) {
@@ -170,15 +176,10 @@ export async function buildLineMessageContext(params: BuildLineMessageContextPar
   });
   if (!accessCheck.allowed) {
     logInboundDrop({
+      log: logVerbose,
       channel: "line",
-      accountId: account.accountId,
-      peerId,
       reason: accessCheck.reason ?? "access_denied",
-      meta: {
-        agentId: route.agentId,
-        chatType,
-        description: accessCheck.description,
-      },
+      target: peerId,
     });
     return null;
   }
@@ -335,8 +336,9 @@ export async function buildLinePostbackContext(params: {
   event: PostbackEvent;
   cfg: OpenClawConfig;
   account: ResolvedLineAccount;
+  commandAuthorized: boolean;
 }) {
-  const { event, cfg, account } = params;
+  const { event, cfg, account, commandAuthorized: _commandAuthorized } = params;
 
   recordChannelActivity({
     channel: "line",
@@ -367,15 +369,10 @@ export async function buildLinePostbackContext(params: {
   });
   if (!accessCheck.allowed) {
     logInboundDrop({
+      log: logVerbose,
       channel: "line",
-      accountId: account.accountId,
-      peerId,
       reason: accessCheck.reason ?? "access_denied",
-      meta: {
-        agentId: route.agentId,
-        chatType,
-        description: accessCheck.description,
-      },
+      target: peerId,
     });
     return null;
   }

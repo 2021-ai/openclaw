@@ -1,8 +1,4 @@
 import { ChannelType, MessageType, type User } from "@buape/carbon";
-import type {
-  DiscordMessagePreflightContext,
-  DiscordMessagePreflightParams,
-} from "./message-handler.preflight.types.js";
 import {
   ensureConfiguredAcpRouteReady,
   resolveConfiguredAcpRoute,
@@ -54,6 +50,10 @@ import {
   resolveDiscordSystemLocation,
   resolveTimestampMs,
 } from "./format.js";
+import type {
+  DiscordMessagePreflightContext,
+  DiscordMessagePreflightParams,
+} from "./message-handler.preflight.types.js";
 import {
   resolveDiscordChannelInfo,
   resolveDiscordMessageChannelId,
@@ -563,15 +563,10 @@ export async function preflightDiscordMessage(
   });
   if (!accessCheck.allowed) {
     logInboundDrop({
+      log: logVerbose,
       channel: "discord",
-      accountId: params.accountId,
-      peerId: isDirectMessage ? author.id : message.channelId,
       reason: accessCheck.reason ?? "access_denied",
-      meta: {
-        agentId: route.agentId,
-        chatType,
-        description: accessCheck.description,
-      },
+      target: isDirectMessage ? author.id : message.channelId,
     });
     return null;
   }

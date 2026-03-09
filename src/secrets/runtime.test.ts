@@ -12,6 +12,15 @@ import {
   prepareSecretsRuntimeSnapshot,
 } from "./runtime.js";
 
+function createTrustedFileProvider(secretFile: string) {
+  return {
+    source: "file" as const,
+    path: secretFile,
+    mode: "json" as const,
+    ...(process.platform === "win32" ? { allowInsecurePath: true } : {}),
+  };
+}
+
 function asConfig(value: unknown): OpenClawConfig {
   return value as OpenClawConfig;
 }
@@ -567,7 +576,7 @@ describe("secrets runtime snapshot", () => {
         config: asConfig({
           secrets: {
             providers: {
-              default: { source: "file", path: secretFile, mode: "json" },
+              default: createTrustedFileProvider(secretFile),
             },
           },
           models: {
@@ -658,7 +667,7 @@ describe("secrets runtime snapshot", () => {
         config: asConfig({
           secrets: {
             providers: {
-              default: { source: "file", path: secretFile, mode: "json" },
+              default: createTrustedFileProvider(secretFile),
             },
           },
           models: {

@@ -989,6 +989,22 @@ export const FIELD_HELP: Record<string, string> = {
   "agents.defaults.imageMaxDimensionPx":
     "Max image side length in pixels when sanitizing transcript/tool-result image payloads (default: 1200).",
   "agents.defaults.cliBackends": "Optional CLI backends for text-only fallback (claude-cli, etc.).",
+  "agents.defaults.executionHealth":
+    "Passive execution health monitoring that detects agent death spirals (file bursts, tool loops, no-effect turns, error cascades) and surfaces them as session warnings.",
+  "agents.defaults.executionHealth.enabled":
+    "Master toggle for execution health monitoring (default: true). Disable to suppress all health signals.",
+  "agents.defaults.executionHealth.fileBurstThreshold":
+    "Number of file writes in a single evaluation window before a file-burst warning fires (default: 10).",
+  "agents.defaults.executionHealth.fileBurstWindowMs":
+    "Window in milliseconds for file burst detection (default: 600000 / 10 minutes).",
+  "agents.defaults.executionHealth.toolRepeatThreshold":
+    "Number of identical tool+args calls before a tool-repeat warning fires (default: 5).",
+  "agents.defaults.executionHealth.toolRepeatWindowMs":
+    "Window in milliseconds for tool repeat detection (default: 300000 / 5 minutes).",
+  "agents.defaults.executionHealth.noEffectLoopThreshold":
+    "Consecutive turns without a real side-effect (commit, push, send) before a no-effect-loop warning fires (default: 10).",
+  "agents.defaults.executionHealth.errorCascadeThreshold":
+    "Consecutive tool errors before an error-cascade warning fires (default: 3).",
   "agents.defaults.compaction":
     "Compaction tuning for when context nears token limits, including history share, reserve headroom, and pre-compaction memory flush behavior. Use this when long-running sessions need stable continuity under tight context windows.",
   "agents.defaults.compaction.mode":

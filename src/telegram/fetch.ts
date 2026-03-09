@@ -14,9 +14,21 @@ let appliedAutoSelectFamily: boolean | null = null;
 let appliedDnsResultOrder: string | null = null;
 let appliedGlobalDispatcherAutoSelectFamily: boolean | null = null;
 const log = createSubsystemLogger("telegram/network");
-function isProxyLikeDispatcher(dispatcher: unknown): boolean {
+
+type GlobalDispatcherKind = "env-proxy" | "proxy" | "other";
+
+function resolveGlobalDispatcherKind(dispatcher: unknown): GlobalDispatcherKind {
   const ctorName = (dispatcher as { constructor?: { name?: string } })?.constructor?.name;
-  return typeof ctorName === "string" && ctorName.includes("ProxyAgent");
+  if (typeof ctorName !== "string") {
+    return "other";
+  }
+  if (ctorName.includes("EnvHttpProxyAgent")) {
+    return "env-proxy";
+  }
+  if (ctorName.includes("ProxyAgent")) {
+    return "proxy";
+  }
+  return "other";
 }
 
 const FALLBACK_RETRY_ERROR_CODES = [
@@ -37,6 +49,10 @@ type Ipv4FallbackRule = {
   matches: (ctx: Ipv4FallbackContext) => boolean;
 };
 
+type RequestInitWithDispatcher = RequestInit & {
+  dispatcher?: unknown;
+};
+
 const IPV4_FALLBACK_RULES: readonly Ipv4FallbackRule[] = [
   {
     name: "fetch-failed-envelope",
@@ -47,6 +63,8 @@ const IPV4_FALLBACK_RULES: readonly Ipv4FallbackRule[] = [
     matches: ({ codes }) => FALLBACK_RETRY_ERROR_CODES.some((code) => codes.has(code)),
   },
 ];
+
+let ipv4FallbackDispatcher: EnvHttpProxyAgent | null = null;
 
 // Node 22 workaround: enable autoSelectFamily to allow IPv4 fallback on broken IPv6 networks.
 // Many networks have IPv6 configured but not routed, causing "Network is unreachable" errors.
@@ -79,8 +97,8 @@ function applyTelegramNetworkWorkarounds(network?: TelegramNetworkConfig): void 
     autoSelectDecision.value !== appliedGlobalDispatcherAutoSelectFamily
   ) {
     const existingGlobalDispatcher = getGlobalDispatcher();
-    const shouldPreserveExistingProxy =
-      isProxyLikeDispatcher(existingGlobalDispatcher) && !hasProxyEnvConfigured();
+    const dispatcherKind = resolveGlobalDispatcherKind(existingGlobalDispatcher);
+    const shouldPreserveExistingProxy = dispatcherKind === "proxy" && !hasProxyEnvConfigured();
     if (!shouldPreserveExistingProxy) {
       try {
         setGlobalDispatcher(
@@ -151,6 +169,14 @@ function collectErrorCodes(err: unknown): Set<string> {
   return codes;
 }
 
+function formatErrorCodes(err: unknown): string {
+  const codes = [...collectErrorCodes(err)];
+  if (codes.length === 0) {
+    return "none";
+  }
+  return codes.join(",");
+}
+
 function shouldRetryWithIpv4Fallback(err: unknown): boolean {
   const ctx: Ipv4FallbackContext = {
     message:
@@ -165,12 +191,27 @@ function shouldRetryWithIpv4Fallback(err: unknown): boolean {
   return true;
 }
 
-function applyTelegramIpv4Fallback(): void {
-  applyTelegramNetworkWorkarounds({
-    autoSelectFamily: false,
-    dnsResultOrder: "ipv4first",
+function resolveIpv4FallbackDispatcher(): EnvHttpProxyAgent {
+  if (ipv4FallbackDispatcher) {
+    return ipv4FallbackDispatcher;
+  }
+  ipv4FallbackDispatcher = new EnvHttpProxyAgent({
+    connect: {
+      // Force IPv4 at the connector level for fallback requests.
+      family: 4,
+    },
   });
-  log.warn("fetch fallback: forcing autoSelectFamily=false + dnsResultOrder=ipv4first");
+  return ipv4FallbackDispatcher;
+}
+
+function buildIpv4FallbackInit(init?: RequestInit): RequestInit {
+  const fallbackInit: RequestInitWithDispatcher = init ? { ...init } : {};
+  // Respect explicit per-request dispatchers (custom proxy/routes) instead of overriding them.
+  if (fallbackInit.dispatcher) {
+    return fallbackInit;
+  }
+  fallbackInit.dispatcher = resolveIpv4FallbackDispatcher();
+  return fallbackInit;
 }
 
 // Prefer wrapped fetch when available to normalize AbortSignal across runtimes.
@@ -183,18 +224,27 @@ export function resolveTelegramFetch(
   if (!sourceFetch) {
     throw new Error("fetch is not available; set channels.telegram.proxy in config");
   }
-  // When Telegram media fetch hits dual-stack edge cases (ENETUNREACH/ETIMEDOUT),
+  // When Telegram API fetch hits dual-stack edge cases (ENETUNREACH/ETIMEDOUT),
   // switch to IPv4-safe network mode and retry once.
   if (proxyFetch) {
     return sourceFetch;
   }
+  let stickyIpv4FallbackEnabled = false;
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const requestInit = stickyIpv4FallbackEnabled ? buildIpv4FallbackInit(init) : init;
     try {
-      return await sourceFetch(input, init);
+      return await sourceFetch(input, requestInit);
     } catch (err) {
       if (shouldRetryWithIpv4Fallback(err)) {
-        applyTelegramIpv4Fallback();
-        return sourceFetch(input, init);
+        // Once fallback proves necessary, keep using IPv4 for Telegram requests
+        // to avoid repeated dual-stack failures and log spam.
+        if (!stickyIpv4FallbackEnabled) {
+          stickyIpv4FallbackEnabled = true;
+          log.warn(
+            `fetch fallback: enabling sticky IPv4-only dispatcher (codes=${formatErrorCodes(err)})`,
+          );
+        }
+        return sourceFetch(input, buildIpv4FallbackInit(init));
       }
       throw err;
     }
@@ -205,4 +255,5 @@ export function resetTelegramFetchStateForTests(): void {
   appliedAutoSelectFamily = null;
   appliedDnsResultOrder = null;
   appliedGlobalDispatcherAutoSelectFamily = null;
+  ipv4FallbackDispatcher = null;
 }

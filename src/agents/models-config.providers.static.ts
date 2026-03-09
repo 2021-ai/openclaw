@@ -234,7 +234,7 @@ export function buildKimiCodingProvider(): ProviderConfig {
         contextWindow: KIMI_CODING_DEFAULT_CONTEXT_WINDOW,
         maxTokens: KIMI_CODING_DEFAULT_MAX_TOKENS,
         compat: {
-          requiresOpenAiAnthropicToolPayload: true,
+          requiresOpenAiAnthropicToolPayload: false,
         },
       },
     ],

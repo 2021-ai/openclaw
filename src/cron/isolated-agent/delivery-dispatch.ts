@@ -437,10 +437,14 @@ export async function dispatchCronDelivery(
     return null;
   };
 
+  const needAnnounceForHeartbeatCleanup =
+    params.skipHeartbeatDelivery &&
+    params.job.delivery?.mode === "announce" &&
+    (params.job.delivery as { channel?: string }).channel === "last";
   if (
     params.deliveryRequested &&
-    !params.skipHeartbeatDelivery &&
-    !params.skipMessagingToolDelivery
+    !params.skipMessagingToolDelivery &&
+    (!params.skipHeartbeatDelivery || needAnnounceForHeartbeatCleanup)
   ) {
     if (!params.resolvedDelivery.ok) {
       if (!params.deliveryBestEffort) {
@@ -472,16 +476,34 @@ export async function dispatchCronDelivery(
       };
     }
 
-    // Route text-only cron announce output back through the main session so it
-    // follows the same system-message injection path as subagent completions.
-    // Keep direct outbound delivery only for structured payloads (media/channel
-    // data), which cannot be represented by the shared announce flow.
+    // Prefer direct outbound when we have a resolved channel and text-only
+    // payload to avoid the announce path. The announce path injects into the
+    // main session and calls gateway "agent" with a 60s timeout; if that
+    // session's lane is busy (e.g. user is chatting), the call queues and
+    // often hits "gateway timeout after 60000ms". Direct delivery sends
+    // straight to the channel and does not use the session lane.
     //
-    // Forum/topic targets should also use direct delivery. Announce flow can
-    // be swallowed by ANNOUNCE_SKIP/NO_REPLY in the target agent turn, which
-    // silently drops cron output for topic-bound sessions.
+    // When skipHeartbeatDelivery (heartbeat-only response), use announce path
+    // so cleanup/keep/delete and suppression are handled there.
+    // When there are active descendants or text suggests follow-up, use
+    // announce path so we wait for subagent completion and suppress interim.
+    // When job is configured to deleteAfterRun, use announce path so session
+    // cleanup runs.
+    // When reply is SILENT_REPLY_TOKEN, use announce path so suppression
+    // logic applies and the literal token isn't sent.
+    const hasPendingDescendantFollowup =
+      countActiveDescendantRuns(params.agentSessionKey) > 0 ||
+      expectsSubagentFollowup(params.synthesizedText ?? "");
+    const isSilentReply =
+      params.synthesizedText?.toUpperCase() === SILENT_REPLY_TOKEN.toUpperCase();
     const useDirectDelivery =
-      params.deliveryPayloadHasStructuredContent || params.resolvedDelivery.threadId != null;
+      !params.skipHeartbeatDelivery &&
+      !hasPendingDescendantFollowup &&
+      !params.job.deleteAfterRun &&
+      !isSilentReply &&
+      (params.deliveryPayloadHasStructuredContent ||
+        params.resolvedDelivery.threadId != null ||
+        (params.resolvedDelivery.ok && !params.deliveryPayloadHasStructuredContent));
     if (useDirectDelivery) {
       const directResult = await deliverViaDirect(params.resolvedDelivery);
       if (directResult) {

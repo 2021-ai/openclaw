@@ -502,7 +502,8 @@ describe("resolveGatewayStateDir", () => {
     const resolved = resolveGatewayStateDir(env);
     // path.join on Windows: C:\Users\alice\.openclaw
     // path.join on macOS/Linux (CI): C:\Users\alice/.openclaw (still no concat bug)
-    // Either way the result must not be C:\Users\alice.openclaw (missing separator).
+    expect(resolved).toBe(path.join("C:\\Users\\alice", ".openclaw"));
+    // Safety check: never regress to string concatenation without separator.
     expect(resolved).not.toBe("C:\\Users\\alice.openclaw");
     expect(resolved).not.toContain("alice.openclaw");
   });
@@ -512,6 +513,7 @@ describe("resolveGatewayStateDir", () => {
     // explicitly because path.join must not collapse the separator.
     const env = { USERPROFILE: "C:\\Users\\42" };
     const resolved = resolveGatewayStateDir(env);
+    expect(resolved).toBe(path.join("C:\\Users\\42", ".openclaw"));
     expect(resolved).not.toBe("C:\\Users\\42.openclaw");
     expect(resolved).not.toContain("42.openclaw");
   });

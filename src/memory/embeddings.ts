@@ -14,6 +14,15 @@ import { createOpenAiEmbeddingProvider, type OpenAiEmbeddingClient } from "./emb
 import { createVoyageEmbeddingProvider, type VoyageEmbeddingClient } from "./embeddings-voyage.js";
 import { importNodeLlamaCpp } from "./node-llama.js";
 
+// node-llama-cpp LlamaModel exposes tokenizer and context size methods at
+// runtime, but tsgo's type resolution does not surface them from the
+// published declarations.  Define a minimal interface for the subset we use.
+type LlamaModelWithTokenizer = LlamaModel & {
+  trainContextSize: number;
+  tokenize(text: string): unknown[];
+  detokenize(tokens: unknown[]): string;
+};
+
 function sanitizeAndNormalizeEmbedding(vec: number[]): number[] {
   const sanitized = vec.map((value) => (Number.isFinite(value) ? value : 0));
   const magnitude = Math.sqrt(sanitized.reduce((sum, value) => sum + value * value, 0));
@@ -110,9 +119,48 @@ async function createLocalEmbeddingProvider(
   const { getLlama, resolveModelFile, LlamaLogLevel } = await importNodeLlamaCpp();
 
   let llama: Llama | null = null;
-  let embeddingModel: LlamaModel | null = null;
+  let embeddingModel: LlamaModelWithTokenizer | null = null;
   let embeddingContext: LlamaEmbeddingContext | null = null;
   let initPromise: Promise<LlamaEmbeddingContext> | null = null;
+
+  // Truncate text to fit the model's context window using its native tokenizer.
+  // This is a safety net for models with small context sizes (e.g. BERT 512 tokens)
+  // where the upstream byte-based chunk splitting may still produce inputs that
+  // exceed the token limit.
+  const truncateToContextSize = (text: string): string => {
+    if (!embeddingModel) {
+      return text;
+    }
+    const contextSize = embeddingModel.trainContextSize;
+    if (!contextSize || contextSize <= 0) {
+      return text;
+    }
+    const tokens = embeddingModel.tokenize(text);
+    if (tokens.length <= contextSize) {
+      return text;
+    }
+    return embeddingModel.detokenize(tokens.slice(0, contextSize));
+  };
+
+  const provider: EmbeddingProvider = {
+    id: "local",
+    model: modelPath,
+    embedQuery: async (text) => {
+      const ctx = await ensureContext();
+      const embedding = await ctx.getEmbeddingFor(truncateToContextSize(text));
+      return sanitizeAndNormalizeEmbedding(Array.from(embedding.vector));
+    },
+    embedBatch: async (texts) => {
+      const ctx = await ensureContext();
+      const embeddings = await Promise.all(
+        texts.map(async (text) => {
+          const embedding = await ctx.getEmbeddingFor(truncateToContextSize(text));
+          return sanitizeAndNormalizeEmbedding(Array.from(embedding.vector));
+        }),
+      );
+      return embeddings;
+    },
+  };
 
   const ensureContext = async (): Promise<LlamaEmbeddingContext> => {
     if (embeddingContext) {
@@ -128,10 +176,18 @@ async function createLocalEmbeddingProvider(
         }
         if (!embeddingModel) {
           const resolved = await resolveModelFile(modelPath, modelCacheDir || undefined);
-          embeddingModel = await llama.loadModel({ modelPath: resolved });
+          embeddingModel = (await llama.loadModel({
+            modelPath: resolved,
+          })) as LlamaModelWithTokenizer;
         }
         if (!embeddingContext) {
           embeddingContext = await embeddingModel.createEmbeddingContext();
+        }
+        // Expose model's actual context size so upstream chunk splitting
+        // can use token-accurate limits instead of the byte-based fallback.
+        const trainCtx = embeddingModel.trainContextSize;
+        if (typeof trainCtx === "number" && trainCtx > 0) {
+          provider.maxInputTokens = trainCtx;
         }
         return embeddingContext;
       } catch (err) {
@@ -142,25 +198,7 @@ async function createLocalEmbeddingProvider(
     return initPromise;
   };
 
-  return {
-    id: "local",
-    model: modelPath,
-    embedQuery: async (text) => {
-      const ctx = await ensureContext();
-      const embedding = await ctx.getEmbeddingFor(text);
-      return sanitizeAndNormalizeEmbedding(Array.from(embedding.vector));
-    },
-    embedBatch: async (texts) => {
-      const ctx = await ensureContext();
-      const embeddings = await Promise.all(
-        texts.map(async (text) => {
-          const embedding = await ctx.getEmbeddingFor(text);
-          return sanitizeAndNormalizeEmbedding(Array.from(embedding.vector));
-        }),
-      );
-      return embeddings;
-    },
-  };
+  return provider;
 }
 
 export async function createEmbeddingProvider(

@@ -596,8 +596,21 @@ describe("secrets runtime snapshot", () => {
         key: "sk-file-runtime",
       });
 
+      const nextConfig = loadConfig();
       await writeConfigFile({
-        ...loadConfig(),
+        ...nextConfig,
+        secrets: {
+          ...nextConfig.secrets,
+          providers: {
+            ...nextConfig.secrets?.providers,
+            default: {
+              source: "file",
+              path: secretFile,
+              mode: "json",
+              ...(process.platform === "win32" ? { allowInsecurePath: true } : {}),
+            },
+          },
+        },
         gateway: { auth: { mode: "token" } },
       });
 
@@ -687,9 +700,22 @@ describe("secrets runtime snapshot", () => {
 
       activateSecretsRuntimeSnapshot(prepared);
 
+      const nextConfig = loadConfig();
       await expect(
         writeConfigFile({
-          ...loadConfig(),
+          ...nextConfig,
+          secrets: {
+            ...nextConfig.secrets,
+            providers: {
+              ...nextConfig.secrets?.providers,
+              default: {
+                source: "file",
+                path: secretFile,
+                mode: "json",
+                ...(process.platform === "win32" ? { allowInsecurePath: true } : {}),
+              },
+            },
+          },
           gateway: { auth: { mode: "token" } },
         }),
       ).rejects.toThrow(

@@ -30,6 +30,27 @@ function createOpenAiFileModelsConfig(): NonNullable<OpenClawConfig["models"]> {
   };
 }
 
+function withoutRuntimeOnlyFileProviderConfig(config: OpenClawConfig): OpenClawConfig {
+  const nextConfig = structuredClone(config);
+  const providers = nextConfig.secrets?.providers;
+  if (!providers) {
+    return nextConfig;
+  }
+
+  for (const providerConfig of Object.values(providers)) {
+    if (
+      providerConfig &&
+      typeof providerConfig === "object" &&
+      "source" in providerConfig &&
+      providerConfig.source === "file"
+    ) {
+      delete (providerConfig as { allowInsecurePath?: boolean }).allowInsecurePath;
+    }
+  }
+
+  return nextConfig;
+}
+
 function loadAuthStoreWithProfiles(profiles: AuthProfileStore["profiles"]): AuthProfileStore {
   return {
     version: 1,
@@ -567,7 +588,12 @@ describe("secrets runtime snapshot", () => {
         config: asConfig({
           secrets: {
             providers: {
-              default: { source: "file", path: secretFile, mode: "json" },
+              default: {
+                source: "file",
+                path: secretFile,
+                mode: "json",
+                allowInsecurePath: process.platform === "win32",
+              },
             },
           },
           models: {
@@ -592,7 +618,7 @@ describe("secrets runtime snapshot", () => {
       });
 
       await writeConfigFile({
-        ...loadConfig(),
+        ...withoutRuntimeOnlyFileProviderConfig(loadConfig()),
         gateway: { auth: { mode: "token" } },
       });
 
@@ -658,7 +684,12 @@ describe("secrets runtime snapshot", () => {
         config: asConfig({
           secrets: {
             providers: {
-              default: { source: "file", path: secretFile, mode: "json" },
+              default: {
+                source: "file",
+                path: secretFile,
+                mode: "json",
+                allowInsecurePath: process.platform === "win32",
+              },
             },
           },
           models: {
@@ -679,7 +710,7 @@ describe("secrets runtime snapshot", () => {
 
       await expect(
         writeConfigFile({
-          ...loadConfig(),
+          ...withoutRuntimeOnlyFileProviderConfig(loadConfig()),
           gateway: { auth: { mode: "token" } },
         }),
       ).rejects.toThrow(
